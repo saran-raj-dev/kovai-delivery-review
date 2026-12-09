@@ -2,7 +2,7 @@
 from math import dist
 from pydantic import BaseModel
 from mcp.server.fastmcp import FastMCP
-from src.logistics.energy import estimate
+from src.logistics.energy import estimate, inspect_assignment
 
 server = FastMCP("KovaiDelivery")
 
@@ -34,11 +34,8 @@ def inspect_plan(order_id: int, drone_id: str, battery: float, order_mass: float
                  destination: tuple[float, float], discharge: float,
                  weather: str) -> PlanVerdict:
     """Check an assignment against the runner's current telemetry and order data."""
-    costs = estimate(position, destination, discharge, weather)
-    reason = ("payload_exceeds_capacity" if order_mass > capacity else
-              "return_reserve_shortfall" if battery < costs["required"] else "approved")
-    return PlanVerdict(order_id=order_id, drone_id=drone_id, reason=reason,
-                       approved=reason == "approved", energy=costs)
+    return PlanVerdict(**inspect_assignment(order_id, drone_id, battery, order_mass,
+                                            capacity, position, destination, discharge, weather))
 
 
 if __name__ == "__main__":
