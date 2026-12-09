@@ -1,6 +1,7 @@
 import csv
 import argparse
 import random
+from pathlib import Path
 from src.simulation.kovai_engine import KovaiSim
 from src.agent.my_agent import KovaiAgent
 
@@ -107,11 +108,42 @@ def run(fleet, orders, seed=42, storm=(100, 150), max_ticks=1000, tools=None):
     }
 
 
+def format_text(report):
+    """Summarize a run for a person; the JSON report keeps all raw fields."""
+    audits = report["plan_audit_sources"]
+    cohort_total = report["medical_outstanding_at_storm"]
+    if report["ticks"] <= report["storm_override_ticks"][0] + 1:
+        storm_summary = "Storm medical results: run ended before the forced storm affected moves"
+    elif cohort_total:
+        storm_summary = ("Medical jobs pending at storm onset delivered during the storm: "
+                         f"{report['medical_completed_from_storm_cohort']}/{cohort_total}")
+    else:
+        storm_summary = "Medical jobs pending at storm onset: none"
+    lines = [
+        f"KovaiDelivery | seed {report['seed']}, {report['ticks']} ticks",
+        f"Delivered: {report['deliveries']}/{report['orders']} "
+        f"(medical: {report['medical_deliveries']})",
+        storm_summary,
+        f"Safety: {report['crashes']} crashes; "
+        f"{report['drones_away_from_hub']} non-crashed drones away from hub",
+        f"Plan approvals: {audits.get('mcp', 0)} via MCP; "
+        f"{audits.get('local_fallback', 0)} using local fallback",
+    ]
+    if report["deferred"]:
+        lines.append("Undelivered at end of run:")
+        lines.extend(f"  {reason.replace('_', ' ')}: {count}"
+                     for reason, count in report["deferred"].items())
+    return "\n".join(lines)
+
+
 def main():
     import json
     parser = argparse.ArgumentParser(description="Run the KovaiDelivery scenario")
-    parser.add_argument("--fleet", default="data/fleet.csv")
-    parser.add_argument("--orders", default="data/orders.csv")
+    parser.add_argument("--sample", action="store_true", help="run the bundled five-order demo")
+    parser.add_argument("--format", choices=("json", "text"), default="json",
+                        help="choose full JSON (default) or a readable summary")
+    parser.add_argument("--fleet", type=Path, help="path to a custom fleet CSV")
+    parser.add_argument("--orders", type=Path, help="path to a custom orders CSV")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--storm-start", type=int, default=100)
     parser.add_argument("--storm-end", type=int, default=150)
@@ -119,9 +151,21 @@ def main():
     args = parser.parse_args()
     if not 0 <= args.storm_start <= args.storm_end or args.ticks <= 0:
         parser.error("ticks must be positive and storm bounds must be ordered and nonnegative")
-    report = run(load_fleet(args.fleet), load_orders(args.orders), args.seed,
-                 (args.storm_start, args.storm_end), args.ticks)
-    print(json.dumps(report, indent=2))
+    if args.sample and (args.fleet is not None or args.orders is not None):
+        parser.error("--sample cannot be combined with --fleet or --orders")
+    data_dir = Path(__file__).resolve().parent / "data"
+    fleet_path = args.fleet or data_dir / ("sample/fleet_sample.csv" if args.sample else "fleet.csv")
+    orders_path = args.orders or data_dir / ("sample/orders_sample.csv" if args.sample else "orders.csv")
+    try:
+        fleet = load_fleet(fleet_path)
+    except (OSError, ValueError, KeyError, csv.Error) as exc:
+        parser.error(f"Cannot read fleet CSV ({fleet_path}): {exc}")
+    try:
+        orders = load_orders(orders_path)
+    except (OSError, ValueError, KeyError, csv.Error) as exc:
+        parser.error(f"Cannot read orders CSV ({orders_path}): {exc}")
+    report = run(fleet, orders, args.seed, (args.storm_start, args.storm_end), args.ticks)
+    print(format_text(report) if args.format == "text" else json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":
