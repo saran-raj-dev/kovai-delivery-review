@@ -1,6 +1,7 @@
 """A small synchronous client for the official MCP SDK's stdio server."""
 import json
 from itertools import count
+from pathlib import Path
 import select
 import subprocess
 import sys
@@ -33,7 +34,7 @@ class Tools:
         self.proc = subprocess.Popen(
             [sys.executable, "-m", "src.logistics.mcp_server"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, cwd=Path(__file__).resolve().parents[2],
         )
         init = self._call("initialize", {
             "protocolVersion": "2025-11-25", "capabilities": {},
