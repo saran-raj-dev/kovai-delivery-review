@@ -170,9 +170,17 @@ class Dispatcher:
             else:
                 idle[name] = drone
         queued = self.bus.call("dispatcher", "analyst", "queue", orders=pending, tick=now)
+        eligible = queued["orders"]
+        weather_deferred = {}
+        if weather == "STORMY":
+            # Reserve new pickups for medical orders. Existing missions and returns
+            # keep following their original safety checks above.
+            weather_deferred = {str(o["id"]): "storm_medical_only"
+                                for o in eligible if o["priority"] != "medical"}
+            eligible = [o for o in eligible if o["priority"] == "medical"]
         alloc = self.bus.call("dispatcher", "allocator", "propose",
-                              orders=queued["orders"], idle=idle, fleet=fleet, weather=weather)
-        self.defer_reasons = alloc["deferred"]
+                              orders=eligible, idle=idle, fleet=fleet, weather=weather)
+        self.defer_reasons = {**weather_deferred, **alloc["deferred"]}
         for proposal in alloc["proposals"]:
             name, order = proposal["drone_id"], proposal["order"]
             verdict = self.bus.call("dispatcher", "auditor", "inspect_plan",
