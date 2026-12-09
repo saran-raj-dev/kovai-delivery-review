@@ -48,36 +48,74 @@ class Allocator:
     def __init__(self):
         self.cache = {}
 
+    def eligible(self, order, idle, fleet, weather):
+        key = (order["id"], weather)
+        if key not in self.cache:
+            options, capable, clear_roundtrip, clear_guarded = [], False, False, False
+            for name, drone in fleet.items():
+                if drone["capacity"] < order["mass"]:
+                    continue
+                capable = True
+                required = estimate(HUB, order["destination"], drone["discharge"], weather)["required"]
+                clear_roundtrip |= 2 * dist(HUB, order["destination"]) * drone["discharge"] < 100
+                clear_guarded |= estimate(HUB, order["destination"], drone["discharge"], "CLEAR")["required"] <= 100
+                if required <= 100:
+                    options.append((required, -drone["speed"], drone["capacity"], name))
+            self.cache[key] = (sorted(options), capable, clear_roundtrip, clear_guarded)
+        options, capable, clear_roundtrip, clear_guarded = self.cache[key]
+        names = [name for required, _, _, name in options
+                 if name in idle and idle[name]["bat"] >= required]
+        reason = ("no_payload_capacity" if not capable else
+                  "outside_clear_roundtrip_range" if not clear_roundtrip else
+                  "outside_guarded_range" if not clear_guarded else
+                  "needs_better_weather" if not options else "waiting_for_drone_or_charge")
+        return names, reason
+
     def propose(self, orders, idle, fleet, weather):
+        choices = {o["id"]: self.eligible(o, idle, fleet, weather) for o in orders}
+        medical = [o["id"] for o in orders if o.get("priority") == "medical"]
+        assigned = medical_matches(medical, choices)
+        free = set(idle).difference(assigned.values())
         proposals, reasons = [], {}
-        free = set(idle)
         for order in orders:
-            key = (order["id"], weather)
-            if key not in self.cache:
-                options, capable, clear_roundtrip, clear_guarded = [], False, False, False
-                for name, drone in fleet.items():
-                    if drone["capacity"] < order["mass"]:
-                        continue
-                    capable = True
-                    required = estimate(HUB, order["destination"], drone["discharge"], weather)["required"]
-                    clear_roundtrip |= 2 * dist(HUB, order["destination"]) * drone["discharge"] < 100
-                    clear_guarded |= estimate(HUB, order["destination"], drone["discharge"], "CLEAR")["required"] <= 100
-                    if required <= 100:
-                        options.append((required, -drone["speed"], drone["capacity"], name))
-                self.cache[key] = (sorted(options), capable, clear_roundtrip, clear_guarded)
-            options, capable, clear_roundtrip, clear_guarded = self.cache[key]
-            chosen = next((name for required, _, _, name in options
-                           if name in free and idle[name]["bat"] >= required), None)
-            if chosen is not None:
-                free.remove(chosen)
-                proposals.append({"drone_id": chosen, "order": order})
+            oid = order["id"]
+            names, reason = choices[oid]
+            if oid in assigned:
+                chosen = assigned[oid]
+            elif order.get("priority") != "medical":
+                chosen = next((name for name in names if name in free), None)
+                free.discard(chosen)
             else:
-                reasons[str(order["id"])] = (
-                    "no_payload_capacity" if not capable else
-                    "outside_clear_roundtrip_range" if not clear_roundtrip else
-                    "outside_guarded_range" if not clear_guarded else
-                    "needs_better_weather" if not options else "waiting_for_drone_or_charge")
+                chosen = None
+            if chosen is None:
+                reasons[str(oid)] = reason
+            else:
+                proposals.append({"drone_id": chosen, "order": order})
         return {"proposals": proposals, "deferred": reasons}
+
+
+def medical_matches(order_ids, choices):
+    """Match more medical orders now without dropping an earlier matched order."""
+    drone_owner, assigned = {}, {}
+
+    def place(order_id, seen):
+        # Take a free eligible drone first to avoid unnecessary reassignment.
+        for name in choices[order_id][0]:
+            if name not in seen and name not in drone_owner:
+                drone_owner[name], assigned[order_id] = order_id, name
+                return True
+        for name in choices[order_id][0]:
+            if name in seen:
+                continue
+            seen.add(name)
+            if place(drone_owner[name], seen):
+                drone_owner[name], assigned[order_id] = order_id, name
+                return True
+        return False
+
+    for oid in order_ids:
+        place(oid, set())
+    return assigned
 
 
 class Auditor:
