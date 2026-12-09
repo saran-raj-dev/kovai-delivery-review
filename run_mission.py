@@ -35,7 +35,7 @@ def load_orders(path):
 
 
 
-def run(fleet, orders, seed=42, storm=(100, 150), max_ticks=1000, tools=None):
+def run(fleet, orders, seed=42, storm=(100, 150), max_ticks=1000, tools=None, *, include_cohort_ids=False):
     from collections import Counter, defaultdict
     from contextlib import redirect_stdout
     from io import StringIO
@@ -90,11 +90,15 @@ def run(fleet, orders, seed=42, storm=(100, 150), max_ticks=1000, tools=None):
                              2 * dist(HUB, o["dest"]) * d["discharge_rate"] < 100 for d in fleet)
                          for o in orders)
     stats = sim.get_state()["stats"]
-    return {
+    report = {
         "seed": seed, "ticks": stopped, "storm_override_ticks": [start, end],
         "orders": len(orders), "deliveries": len(completed), "medical_deliveries": len(completed.keys() & medical),
         "medical_outstanding_at_storm": len(cohort), "medical_completed_from_storm_cohort": len(during),
-        "storm_cohort_delivered_ids": during, "storm_cohort_feasible_from_full_hub_ids": storm_candidates,
+        "storm_cohort_delivered_ids": during,
+        **({"storm_cohort_ids": sorted(cohort),
+            "medical_delivered_before_storm_ids": sorted(i for i in medical
+                                                        if 0 <= completed.get(i, -1) <= start)}
+           if include_cohort_ids else {}), "storm_cohort_feasible_from_full_hub_ids": storm_candidates,
         "medical_arriving_after_storm_onset": len(late_arrival_medical),
         "medical_arriving_after_storm_onset_delivered": len(late_arrivals_done),
         "crashes": sum(d.status == "CRASHED" for d in sim.drones.values()),
@@ -106,6 +110,12 @@ def run(fleet, orders, seed=42, storm=(100, 150), max_ticks=1000, tools=None):
         "mcp_rejections": dict(dispatch.audit_rejections),
         "plan_audit_sources": dict(dispatch.audit_sources),
     }
+    if include_cohort_ids:
+        report["storm_cohort_ids"] = sorted(cohort)
+        report["medical_delivered_before_storm_ids"] = sorted(
+            i for i in medical if 0 <= completed.get(i, -1) <= start
+        )
+    return report
 
 
 def format_text(report):
