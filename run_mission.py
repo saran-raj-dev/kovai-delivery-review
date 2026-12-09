@@ -35,7 +35,7 @@ def load_orders(path):
 
 
 
-def run(fleet, orders, seed=42, storm=(100, 150), max_ticks=1000, tools=None):
+def run(fleet, orders, seed=42, storm=(100, 150), max_ticks=1000, tools=None, *, agent_factory=KovaiAgent):
     from collections import Counter, defaultdict
     from contextlib import redirect_stdout
     from io import StringIO
@@ -44,7 +44,7 @@ def run(fleet, orders, seed=42, storm=(100, 150), max_ticks=1000, tools=None):
     from src.logistics.energy import HUB, estimate
 
     random.seed(seed)
-    sim, agent = KovaiSim(fleet_config=fleet), KovaiAgent(tools)
+    sim, agent = KovaiSim(fleet_config=fleet), agent_factory(tools)
     arrivals = defaultdict(list)
     for order in orders:
         arrivals[order["tick"]].append(order)
@@ -71,12 +71,15 @@ def run(fleet, orders, seed=42, storm=(100, 150), max_ticks=1000, tools=None):
                 if len(completed) == len(orders) and all(d.position == HUB for d in sim.drones.values()):
                     break
     finally:
-        agent.close()
+        close = getattr(agent, "close", None)
+        if close is not None:
+            close()
 
     remaining = {o["id"]: o for o in sim.orders if o["id"] not in completed}
-    dispatch = agent.controller.dispatcher
+    dispatch = getattr(getattr(agent, "controller", None), "dispatcher", None)
+    defer_reasons = getattr(dispatch, "defer_reasons", {})
     reasons = Counter("loaded_deferred" if o["status"] == "PICKED_UP" else
-                      dispatch.defer_reasons.get(str(i), "not_allocated")
+                      defer_reasons.get(str(i), "not_allocated")
                       for i, o in remaining.items())
     reasons["not_yet_arrived"] += len(orders) - len(sim.orders)
     during = sorted(i for i in cohort if start + 1 <= completed.get(i, -1) <= end + 1)
@@ -91,6 +94,7 @@ def run(fleet, orders, seed=42, storm=(100, 150), max_ticks=1000, tools=None):
                          for o in orders)
     stats = sim.get_state()["stats"]
     return {
+        **({"pairs_started": agent.pairs_started} if hasattr(agent, "pairs_started") else {}),
         "seed": seed, "ticks": stopped, "storm_override_ticks": [start, end],
         "orders": len(orders), "deliveries": len(completed), "medical_deliveries": len(completed.keys() & medical),
         "medical_outstanding_at_storm": len(cohort), "medical_completed_from_storm_cohort": len(during),
@@ -99,12 +103,12 @@ def run(fleet, orders, seed=42, storm=(100, 150), max_ticks=1000, tools=None):
         "medical_arriving_after_storm_onset_delivered": len(late_arrivals_done),
         "crashes": sum(d.status == "CRASHED" for d in sim.drones.values()),
         "drones_away_from_hub": sum(d.status != "CRASHED" and d.position != HUB for d in sim.drones.values()),
-        "diversions": dispatch.diversions, "clear_ideal_feasible_orders": clear_feasible,
+        "diversions": getattr(dispatch, "diversions", 0), "clear_ideal_feasible_orders": clear_feasible,
         "distance": stats["distance_traveled"], "battery_used": stats["battery_used"],
         "efficiency": round(stats["distance_traveled"] / max(1, stats["battery_used"]), 3),
         "deferred": {k: v for k,v in sorted(reasons.items()) if v},
-        "mcp_rejections": dict(dispatch.audit_rejections),
-        "plan_audit_sources": dict(dispatch.audit_sources),
+        "mcp_rejections": dict(getattr(dispatch, "audit_rejections", {})),
+        "plan_audit_sources": dict(getattr(dispatch, "audit_sources", {})),
     }
 
 
