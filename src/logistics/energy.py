@@ -40,3 +40,21 @@ def move_permitted(drone, target, weather):
     spent = dist(drone["pos"], endpoint) * drone["discharge"] * factor
     home = dist(endpoint, HUB) * drone["discharge"] * WORST
     return drone["bat"] >= spent + home + RESERVE
+
+
+def inspect_assignment(order_id, drone_id, battery, order_mass, capacity,
+                       position, destination, discharge, weather):
+    """Validate a pickup against current telemetry; shared by local audit and MCP."""
+    costs = estimate(position, destination, discharge, weather)
+    if not all(isfinite(v) for v in (battery, order_mass, capacity)) or not (
+        0 <= battery <= 100 and order_mass > 0 and capacity > 0
+    ):
+        reason = "invalid_telemetry"
+    elif order_mass > capacity:
+        reason = "payload_exceeds_capacity"
+    elif battery < costs["required"]:
+        reason = "return_reserve_shortfall"
+    else:
+        reason = "approved"
+    return {"order_id": order_id, "drone_id": drone_id, "reason": reason,
+            "approved": reason == "approved", "energy": costs}

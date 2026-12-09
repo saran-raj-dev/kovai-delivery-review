@@ -5,7 +5,7 @@ from math import dist
 import re
 
 from src.logistics.a2a import Bus
-from src.logistics.energy import HUB, estimate, move_permitted
+from src.logistics.energy import HUB, estimate, inspect_assignment, move_permitted
 from src.logistics.mcp_client import Tools
 
 TAGS = {"medical": 0, "urgent": 1, "express": 2, "fragile": 3, "standard": 4}
@@ -86,17 +86,26 @@ class Auditor:
         self.retry_at = 0
 
     def inspect(self, order, drone_id, drone, weather, tick):
-        if tick < self.retry_at:
-            return {"approved": False, "reason": "mcp_retry_wait"}
-        verdict = self.tools.inspect_plan(
+        args = dict(
             order_id=order["id"], drone_id=drone_id, battery=drone["bat"],
             order_mass=order["mass"], capacity=drone["capacity"],
             position=drone["pos"], destination=order["destination"],
             discharge=drone["discharge"], weather=weather,
         )
-        if verdict["reason"] == "mcp_unavailable":
+        try:
+            local = inspect_assignment(**args)
+        except (TypeError, ValueError):
+            return {"approved": False, "reason": "invalid_telemetry", "source": "local"}
+        if not local["approved"]:
+            return {**local, "source": "local"}
+        if tick < self.retry_at:
+            return {**local, "source": "local_fallback"}
+        remote = self.tools.inspect_plan(**args)
+        if remote["reason"] == "mcp_unavailable":
             self.retry_at = tick + 30
-        return verdict
+            return {**local, "source": "local_fallback"}
+        # Explicit rejection from a functioning verifier still stops dispatch.
+        return {**remote, "source": "mcp"}
 
     @staticmethod
     def continuation(drone, target, weather):
@@ -110,6 +119,7 @@ class Dispatcher:
         self.diversions = 0
         self.defer_reasons = {}
         self.audit_rejections = Counter()
+        self.audit_sources = Counter()
 
     def _safe_move(self, drone, target, weather):
         return self.bus.call("dispatcher", "auditor", "validate_move",
@@ -167,6 +177,7 @@ class Dispatcher:
             name, order = proposal["drone_id"], proposal["order"]
             verdict = self.bus.call("dispatcher", "auditor", "inspect_plan",
                                     drone_id=name, order=order, drone=idle[name], weather=weather, tick=now)
+            self.audit_sources[verdict["source"]] += 1
             if verdict["approved"]:
                 self.active[name] = Mission(order)
                 actions[name] = action("PICKUP", order_id=order["id"])

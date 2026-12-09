@@ -35,7 +35,7 @@ Simulator snapshot -> Dispatcher -> Order Analyst -> Resource Allocator
 - **Order Analyst:** parses the original priority tag; has a small keyword fallback for untagged text. The CSV's weight and destination stay authoritative.
 - **Resource Allocator:** considers medical jobs first, then urgency and age; chooses the lowest estimated battery cost among currently eligible drones. It reports why an order was deferred.
 - **Dispatcher:** keeps each carried order assigned, explicitly moves returning drones on every tick, and can hold and charge at the hub before resuming a loaded mission.
-- **Safety Auditor:** checks new assignments through the official MCP Python SDK's stdio server and independently checks each outbound move against the return reserve. An MCP outage blocks new pickups but does not disable local return logic.
+- **Safety Auditor:** checks new assignments through the official MCP Python SDK's stdio server and independently checks each outbound move against the return reserve. If MCP is unavailable, the same deterministic rule runs locally and the report shows the fallback. A functioning MCP tool can still veto an assignment.
 
 The agent handoffs use correlated **JSON-RPC 2.0** requests and responses in one process, matching the brief's handoff pattern. This is not a claim of full networked A2A interoperability. MCP is real stdio and is tested with the official SDK client. The original simulator engine and input files are unmodified.
 

@@ -103,6 +103,7 @@ def run(fleet, orders, seed=42, storm=(100, 150), max_ticks=1000, tools=None):
         "efficiency": round(stats["distance_traveled"] / max(1, stats["battery_used"]), 3),
         "deferred": {k: v for k,v in sorted(reasons.items()) if v},
         "mcp_rejections": dict(dispatch.audit_rejections),
+        "plan_audit_sources": dict(dispatch.audit_sources),
     }
 
 

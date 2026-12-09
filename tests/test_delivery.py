@@ -69,7 +69,7 @@ class RoutingTests(unittest.TestCase):
         finally:
             agent.close()
 
-    def test_mcp_outage_does_not_issue_pickups(self):
+    def test_mcp_outage_keeps_safe_pickups_working(self):
         from src.agent.my_agent import KovaiAgent
 
         class Unavailable:
@@ -83,10 +83,46 @@ class RoutingTests(unittest.TestCase):
                      "status": "IDLE", "load": 0, "capacity": 2}
             state = {"time": 3, "weather": "CLEAR", "drones":{"D":drone},
                      "pending_orders":[{"id":9,"destination":[5,5],"mass":1,"text":"[Medical]"}]}
-            self.assertEqual(agent.decide(state), {})
-            self.assertEqual(agent.controller.dispatcher.audit_rejections["mcp_unavailable"], 1)
+            self.assertEqual(agent.decide(state)["D"]["action"], "PICKUP")
+            self.assertEqual(agent.controller.dispatcher.audit_sources["local_fallback"], 1)
         finally:
             agent.close()
+
+    def test_local_fallback_rejects_unsafe_plans_and_recovers(self):
+        from src.logistics.agents import Auditor
+
+        class Flaky:
+            calls = 0
+            def inspect_plan(self, **kwargs):
+                self.calls += 1
+                if self.calls == 1:
+                    return {"approved":False, "reason":"mcp_unavailable"}
+                return {"approved":True, "reason":"approved"}
+
+        client = Flaky()
+        audit = Auditor(client)
+        order = {"id":20, "mass":1, "destination":[5,5]}
+        drone = {"bat":100, "capacity":2, "pos":[0,0], "discharge":2}
+        self.assertEqual(audit.inspect(order, "D", drone, "CLEAR", 0)["source"], "local_fallback")
+        self.assertFalse(audit.inspect(order, "D", {**drone,"bat":5}, "CLEAR", 1)["approved"])
+        self.assertEqual(audit.inspect(order, "D", drone, "CLEAR", 2)["source"], "local_fallback")
+        self.assertEqual(client.calls, 1)
+        self.assertEqual(audit.inspect(order, "D", drone, "CLEAR", 30)["source"], "mcp")
+
+    def test_full_mcp_outage_matches_healthy_dispatch(self):
+        class Unavailable:
+            def inspect_plan(self, **kwargs):
+                return {"approved":False, "reason":"mcp_unavailable"}
+            def close(self):
+                pass
+        fleet, orders = load_fleet("data/fleet.csv"), load_orders("data/orders.csv")
+        healthy = run(fleet, orders, max_ticks=250)
+        offline = run(fleet, orders, max_ticks=250, tools=Unavailable())
+        for field in ("deliveries","crashes","drones_away_from_hub","battery_used","deferred"):
+            self.assertEqual(offline[field], healthy[field], field)
+        self.assertEqual(offline["crashes"], 0)
+        self.assertGreater(offline["plan_audit_sources"]["local_fallback"], 0)
+        self.assertNotIn("mcp", offline["plan_audit_sources"])
 
     def test_sample_round_trip(self):
         result = run(load_fleet(SAMPLE_FLEET), load_orders(SAMPLE_ORDERS))
