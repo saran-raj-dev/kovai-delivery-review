@@ -9,7 +9,7 @@ npm ci --prefix frontend
 .venv/bin/python -m frontend.serve
 ```
 
-Open **http://localhost:8765**. Select a dispatch case and press **Play**, drag the timeline to any tick, or jump to the forced storm. Click a marker to inspect it; click an event to revisit its tick. Drag to orbit, scroll to zoom, right-drag to pan. WebGL is needed for the map, but the controls and readouts also work without it.
+Open **http://localhost:8765**. Select a dispatch case and press **Play**, drag the timeline to any tick, or use the storm, first delivery, first return, and first crash buttons. Follow a drone to move the camera with it. Click a marker to inspect it; click an event to revisit its tick. Drag to orbit, scroll to zoom, right-drag to pan. WebGL is needed for the map, but the controls and readouts also work without it.
 
 ## Suggested demo
 
@@ -44,3 +44,5 @@ Register a new backend in `frontend/replay.py` or implement these two endpoints 
 | `trajectory` | Short explanation of what is recorded versus interpolated |
 
 The Python server binds to loopback only. Keep it local for the private review.
+
+The diorama is illustrative: low-poly streets, roofs, pads, rotors, visual altitude, parcels, crash descent and smoke are display layers. Positions, battery, events, order counts and recorded results still come from the replay. Spotlight buttons replay a few ticks before and after verified events, and First crash is disabled in a case without crashes.

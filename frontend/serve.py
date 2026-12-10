@@ -44,7 +44,7 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_data(json.dumps({"error": str(exc)}).encode(), 422)
                 return
             self.send_data(payload)
-        elif url.path in {"/", "/index.html", "/app.js", "/styles.css"} or (
+        elif url.path in {"/", "/index.html", "/app.js", "/scene.js", "/styles.css"} or (
                 url.path.startswith("/node_modules/three/") and
                 (ROOT / url.path.lstrip("/")).resolve().is_relative_to(ROOT / "node_modules" / "three") and
                 url.path.endswith(".js")):

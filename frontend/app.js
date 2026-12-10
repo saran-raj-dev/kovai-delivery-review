@@ -1,17 +1,18 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {DeliveryScene} from './scene.js';
 
 const $ = id => document.getElementById(id);
-const color = {cyan:0x67e8f9,purple:0xd19aff,green:0x66efae,red:0xff667e,gold:0xffcc74,dim:0x405872};
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x081522);
-scene.fog = new THREE.FogExp2(0x081522,.008);
+scene.background = new THREE.Color(0x182d3d);
+scene.fog = new THREE.FogExp2(0x182d3d,.0051);
 const camera = new THREE.PerspectiveCamera(48,1,.1,350);
 let renderer, orbit;
 try {
   renderer = new THREE.WebGLRenderer({antialias:true});
-  renderer.setPixelRatio(Math.min(2,devicePixelRatio));
+  renderer.setPixelRatio(Math.min(1.75,devicePixelRatio));
+  renderer.toneMapping=THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure=1.32;
   $('map').append(renderer.domElement);
   orbit = new OrbitControls(camera, renderer.domElement);
   orbit.enableDamping = true;
@@ -21,99 +22,53 @@ try {
 } catch {
   $('map').textContent = 'WebGL is unavailable. You can still use the timeline, statistics and event log.';
 }
-const world = new THREE.Group();
-scene.add(world);
-const material = c => new THREE.MeshBasicMaterial({color:c});
-const makeDrone = () => {
-  const pieces = [
-    new THREE.BoxGeometry(.48,.26,.65),
-    new THREE.BoxGeometry(1.3,.095,.13).rotateY(Math.PI/4),
-    new THREE.BoxGeometry(1.3,.095,.13).rotateY(-Math.PI/4),
-    ...[[-.46,-.46],[-.46,.46],[.46,-.46],[.46,.46]].map(([x,z]) =>
-      new THREE.CylinderGeometry(.21,.21,.065,12).translate(x,.10,z))
-  ];
-  const shape=mergeGeometries(pieces);
-  for (const piece of pieces) piece.dispose();
-  return shape;
-};
-const droneShape=makeDrone();
-const crashShape = mergeGeometries([
-  new THREE.BoxGeometry(.95,.15,.18).rotateY(Math.PI/4),
-  new THREE.BoxGeometry(.95,.15,.18).rotateY(-Math.PI/4)
-]);
-const lowMotion=matchMedia('(prefers-reduced-motion: reduce)');
-const marker = new THREE.CylinderGeometry(.38,.38,.18,16);
-const pad = new THREE.CylinderGeometry(1.2,1.35,.42,6);
-const activeColor = new THREE.Color();
+const cameraOffset=new THREE.Vector3(8,5.5,9);
+const lookAt=new THREE.Vector3();
+const cameraStep=new THREE.Vector3();
+const lightColor=new THREE.Color();
+const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
+let visual, follow=null, snapFollow=false, clipEnd=null, cameraScale=1;
 const resetCamera = (top=false) => {
-  camera.position.set(top?0:36,top?74:38,top?.01:44);
+  follow=null;
+  text('follow','Follow a drone');
+  camera.position.set(top?0:33*cameraScale,top?79*cameraScale:30*cameraScale,top?.01:43*cameraScale);
   if (orbit) {orbit.target.set(0,0,0); orbit.update();}
 };
-resetCamera();
 $('overhead').onclick = () => resetCamera(true);
 $('reset').onclick = () => resetCamera();
-
-let replay, frameIndex=[], orderById=new Map(), cases=[], meshes={}, clicked=null, registry=[], epoch=0;
+let replay, frameIndex=[], orderById=new Map(), cases=[], clicked=null, registry=[], epoch=0;
 let rangeStart=-1, rangeEnd=0, playhead=-1, renderedTick=-Infinity, playing=false, lastTime=0;
-let mapBounds=60;
-const metrics = ['delivered','medical','crashes','away','weather'];
 const text = (id,value) => {$(id).textContent = value;};
 const isAir = s => s && s[2] === 'IN_TRANSIT';
 const gap = (a,b) => Math.abs(a[0]-b[0]) + Math.abs(a[1]-b[1]);
-const place = (obj,xy,height=0) => obj.position.set(xy[0],height,xy[1]);
 const describe = evt => evt.type === 'delivered' ? `Delivered #${evt.order} · ${evt.drone}` :
   evt.type === 'crashed' ? `Crash · ${evt.drone}` : `Returned · ${evt.drone}`;
 
-function mesh(shape,c,kind,id) {
-  const obj = new THREE.Mesh(shape, material(c));
-  world.add(obj);
-  if (kind) {obj.userData={kind,id}; registry.push(obj);}
-  return obj;
-}
-function clearWorld() {
-  for (const obj of world.children) {
-    for (const mat of [obj.material].flat()) mat?.dispose();
-    if (obj.userData.dynamic) obj.geometry.dispose();
-  }
-  world.clear(); registry=[]; meshes={drones:new Map(), orders:new Map(), bases:[]};
-}
 function buildScene() {
-  clearWorld();
-  const extents = [...replay.orders.map(o=>o.pos),...replay.bases.map(b=>b.pos)];
-  mapBounds = Math.max(36,...extents.flat().map(x=>2*Math.abs(x)+8));
-  const grid = new THREE.GridHelper(mapBounds,Math.round(mapBounds/2),0x2b5870,0x1c374e);
-  grid.userData.dynamic=true;
-  world.add(grid);
-  replay.bases.forEach((base,i)=>{
-    const obj=mesh(pad,base.closed?color.red:color.gold,'base',i);
-    place(obj,base.pos,.14);
-    meshes.bases.push(obj);
-  });
-  for (const order of replay.orders) {
-    const obj=mesh(marker, order.medical?color.purple:color.dim,'order',order.id);
-    place(obj,order.pos,.1);
-    meshes.orders.set(order.id,obj);
-  }
-  for (const [id,s] of Object.entries(frameIndex.at(-1).drones)) {
-    const obj=mesh(droneShape,color.cyan,'drone',id);
-    place(obj,s[0]);
-    meshes.drones.set(id,obj);
-  }
+  visual?.dispose(); registry=[];
+  if (!renderer) return;
+  visual=new DeliveryScene(scene,replay);
+  registry.push(...visual.bases,...Array.from(visual.orders.values(),o=>o.pick));
+  for(const id of Object.keys(frameIndex.at(-1).drones))registry.push(visual.addDrone(id));
+  cameraScale=Math.max(1,visual.extent/79);
 }
 function buildFrames() {
   const homes=new Map(replay.bases.flatMap(b=>(b.drones||[]).map(n=>[n,b.pos])));
-  const drones=Object.create(null), delivered=new Map(), eventLog=[];
+  const drones=Object.create(null), delivered=new Map(), crashAt=new Map(), eventLog=[];
+  const heading=Object.create(null);
   const cohort=new Set(replay.cohort), [on,off]=replay.window;
   let medical=0, crashes=0, initialIndex=0;
   frameIndex=replay.frames.map(f=>{
     for (const [id,d] of Object.entries(f.drones)) {
+      const previous=drones[id];
+      if(previous&&gap(previous[0],d[0])>.00001)heading[id]=Math.atan2(previous[0][0]-d[0][0],previous[0][1]-d[0][1]);
       drones[id]=d;
       if (!homes.has(id)) homes.set(id,replay.bases.length===1?replay.bases[0].pos:d[0]);
     }
     for (const evt of f.events) {
       const e={...evt,tick:f.tick};
       eventLog.push(e);
-      if (e.type==='crashed') crashes++;
+      if (e.type==='crashed') {crashes++; crashAt.set(e.drone,f.tick);}
       if (e.type==='delivered') {
         delivered.set(e.order,e);
         if (f.tick>=on && f.tick<=off && cohort.has(e.order)) medical++;
@@ -122,7 +77,7 @@ function buildFrames() {
     let away=0;
     for (const [id,d] of Object.entries(drones))
       if (d[2]!=='CRASHED' && gap(d[0],homes.get(id))>1e-6) away++;
-    return {...f,drones:{...drones},delivered:new Map(delivered),eventLog, count:eventLog.length,medical,crashes,away,index:initialIndex++};
+    return {...f,drones:{...drones},delivered:new Map(delivered), headings:{...heading}, crashAt:new Map(crashAt),homes,eventLog, count:eventLog.length,medical,crashes,away,index:initialIndex++};
   });
 }
 
@@ -136,7 +91,7 @@ function install(data, custom=false) {
   replay=validate(data);
   orderById=new Map(replay.orders.map(o=>[o.id,o]));
   buildFrames(); buildScene();
-  clicked=null;
+  clicked=null; resetCamera(); clipEnd=null;
   rangeStart=replay.frames[0].tick; rangeEnd=replay.frames.at(-1).tick;
   const slider=$('timeline'); slider.min=rangeStart; slider.max=rangeEnd;
   text('source',custom?'IMPORTED REPLAY':'SIMULATOR TELEMETRY');
@@ -147,6 +102,9 @@ function install(data, custom=false) {
   const need=s.target;
   text('summary',`${s.delivered}/${s.total} delivered · ${s.crashes} crashed · ${s.away} away. Storm medical: ${s.storm_delivered}/${replay.cohort.length}${need ? ` · ${s.storm_delivered>=need?'target reached':'target missed'}` : ''}.`);
   $('play').disabled=false; $('storm').disabled=false; slider.disabled=false;
+  $('drop').disabled=!frameIndex.at(-1).eventLog.some(e=>e.type==='delivered');
+  $('return').disabled=!frameIndex.at(-1).eventLog.some(e=>e.type==='returned');
+  $('crash').disabled=!frameIndex.at(-1).eventLog.some(e=>e.type==='crashed');
   stop(); playhead=rangeStart; renderedTick=-Infinity;
   paintAt(playhead);
 }
@@ -156,7 +114,7 @@ function pick(evt) {
   const rect=renderer.domElement.getBoundingClientRect();
   const ray=new THREE.Raycaster();
   ray.setFromCamera(new THREE.Vector2((evt.clientX-rect.left)/rect.width*2-1,1-(evt.clientY-rect.top)/rect.height*2),camera);
-  const hit=ray.intersectObjects(registry).find(h=>h.object.visible);
+  const hit=ray.intersectObjects(registry).find(h=>h.object.visible&&h.object.parent.visible);
   clicked=hit?.object.userData || null;
   if (replay) inspect(frameIndex[Math.floor(playhead)-rangeStart]);
 }
@@ -179,38 +137,68 @@ function inspect(f) {
   const b=replay.bases[id];
   text('inspect',`${b.name}${b.closed?' · CLOSED':''} · (${b.pos.join(', ')})${b.inventory===undefined?'':` · ${b.inventory} orders staged`}`);
 }
+const height=(state,home)=>{
+  if(!state)return .47;
+  if(isAir(state))return 3.45;
+  return home&&gap(state[0],home)<.001?.63:.46;
+};
+
+function animateScene(f,next,at) {
+  if(!visual)return;
+  const blend=reducedMotion.matches?0:at-Math.floor(at);
+  if (follow && !f.drones[follow]) follow=null;
+  for(const [id,a] of Object.entries(f.drones)){
+    const b=next.drones[id]||a, base=f.homes.get(id), crashed=a[2]==='CRASHED';
+    const airborne=isAir(a)||(isAir(b)&&blend>0);
+    const selected=clicked?.kind==='drone'&&clicked.id===id;
+    const visible=crashed||airborne||selected||id===follow||a[3]>0||a[2]==='CHARGING'||gap(a[0],base)>1e-6;
+    const x=THREE.MathUtils.lerp(a[0][0],b[0][0],crashed?0:blend), z=THREE.MathUtils.lerp(a[0][1],b[0][1],crashed?0:blend);
+    const crashAge=crashed?at-(f.crashAt.get(id)??at):0;
+    const otherHeight=b[2]==='CRASHED'?height(a,base):height(b,base);
+    const y=crashed?(reducedMotion.matches?.25:.25+2.75*Math.pow(1-Math.min(1,crashAge/1.15),2)):
+      THREE.MathUtils.lerp(height(a,base),otherHeight,blend);
+    const startYaw=f.headings[id]??next.headings[id]??0;
+    const endYaw=next.headings[id]??startYaw;
+    const turn=Math.atan2(Math.sin(endYaw-startYaw),Math.cos(endYaw-startYaw));
+    const history=[];
+    if(selected||id===follow||airborne){
+      for(let j=f.index-(selected||id===follow?17:5);j<=f.index;j++){
+        const d=frameIndex[j]?.drones[id];
+        if(!d||d[2]==='CRASHED')continue;
+        const last=history.at(-1);
+        if(!last||Math.abs(last[0]-d[0][0])+Math.abs(last[2]-d[0][1])>.009)history.push([d[0][0],height(d,base),d[0][1]]);
+      }
+      history.push([x,y,z]);
+    }
+    visual.drone(id,{visible,x,y,z,yaw:startYaw+turn*blend,bank:airborne&&!reducedMotion.matches?turn*.16:0,
+      time:reducedMotion.matches?0:at,air:airborne,loaded:a[3]>0,crashed,crashAge,selected,history});
+    if(id===follow&&orbit){
+      lookAt.set(x,Math.max(y,.5),z);
+      if(snapFollow){camera.position.copy(lookAt).add(cameraOffset);orbit.target.copy(lookAt);snapFollow=false;}
+      else {
+        cameraStep.copy(lookAt).sub(orbit.target).multiplyScalar(reducedMotion.matches?1:.2);
+        orbit.target.add(cameraStep);camera.position.add(cameraStep);
+      }
+    }
+  }
+  for(const [id,o] of orderById){
+    const evt=f.delivered.get(id);
+    visual.order(id,{visible:replay.bases.length>1||f.tick>=o.request,medical:o.medical,
+      delivered:!!evt,elapsed:evt?(reducedMotion.matches?2:at-evt.tick):0});
+  }
+}
+
 function paintAt(at) {
   const i=Math.floor(at)-rangeStart, f=frameIndex[i], next=frameIndex[i+1]||f;
   if (!f) return;
-  const mix=at-Math.floor(at);
-  for (const [id,m] of meshes.drones) {
-    const a=f.drones[id], b=next.drones[id]||a;
-    m.visible=!!a && (a[2]==='CRASHED' || isAir(a) || a[3]>0 || a[2]==='CHARGING' ||
-      (isAir(b) && mix>0) || clicked?.id===id ||
-      (replay.bases.length===1 && gap(a[0],replay.bases[0].pos)>1e-6));
-    if (!m.visible) continue;
-    const crashed=a[2]==='CRASHED';
-    const fraction=crashed?0:mix;
-    place(m,[THREE.MathUtils.lerp(a[0][0],b[0][0],fraction),THREE.MathUtils.lerp(a[0][1],b[0][1],fraction)],
-      crashed?.32:THREE.MathUtils.lerp(isAir(a)?2.5:.55,isAir(b)?2.5:.55,fraction));
-    m.geometry=crashed?crashShape:droneShape;
-    const pulse=crashed&&!lowMotion.matches ? 1.15+.2*Math.sin(at*3) : 1;
-    m.scale.setScalar(pulse);
-    m.rotation.y=crashed?.75:at*.2;
-    m.material.color.setHex(crashed?color.red:a[2]==='CHARGING'?color.gold:color.cyan);
-  }
+  animateScene(f,next,at);
   if (f.tick===renderedTick) return;
   renderedTick=f.tick;
   const [on,off]=replay.window;
   const forced=f.tick>=on&&f.tick<=off;
-  activeColor.setHex(forced?0x251921:0x081522);
-  scene.background.copy(activeColor); scene.fog.color.copy(activeColor);
-  for (const [id,m] of meshes.orders) {
-    const o=orderById.get(id), done=f.delivered.has(id);
-    m.visible=replay.bases.length>1 || f.tick>=o.request;
-    m.material.color.setHex(done?color.green:o.medical?color.purple:color.dim);
-    m.scale.setScalar(done?1.35:1);
-  }
+  lightColor.setHex(f.weather==='STORMY'?0x353948:f.weather==='WINDY'?0x263f4c:0x193344);
+  scene.background.copy(lightColor);scene.fog.color.copy(lightColor);
+  visual?.weather(f.weather);
   text('phase',forced?'FORCED STORM':'REPLAY');
   text('weather',f.weather); text('tick',f.tick<0?'Start':`Tick ${f.tick}`);
   text('delivered',`${f.delivered.size}/${replay.summary.total}`);
@@ -223,19 +211,51 @@ function paintAt(at) {
     const li=document.createElement('li'), b=document.createElement('button');
     b.textContent=`${e.tick} · ${describe(e)}`;
     b.className=e.type==='crashed'?'red':e.type==='delivered'?'green':'cyan';
-    b.onclick=()=>{seek(e.tick); clicked=e.type==='delivered'?{kind:'order',id:e.order}:{kind:'drone',id:e.drone}; inspect(frameIndex[e.tick-rangeStart]);};
+    b.onclick=()=>{seek(e.tick);if(e.drone)track(e.drone);else clicked={kind:'order',id:e.order};inspect(frameIndex[e.tick-rangeStart]);};
     li.append(b);events.append(li);
   }
   if (!f.count) {const li=document.createElement('li');li.textContent='No delivery, return or crash yet.'; events.append(li);}
   inspect(f);
 }
-function stop() {playing=false; text('play','▶ Play'); $('play').setAttribute('aria-label','Play replay');}
+function stop() {playing=false;clipEnd=null; text('play','▶ Play'); $('play').setAttribute('aria-label','Play replay');}
 function seek(t) {stop(); playhead=t; paintAt(playhead);}
+function track(id) {
+  clicked={kind:'drone',id};
+  follow=id;snapFollow=true;
+  text('follow','Stop following');
+  inspect(frameIndex[Math.floor(playhead)-rangeStart]);
+}
+function start() {playing=true;text('play','Ⅱ Pause');$('play').setAttribute('aria-label','Pause replay');}
+function spotlight(type) {
+  if(!replay)return;
+  const e=frameIndex.at(-1).eventLog.find(e=>e.type===type);
+  if(!e)return;
+  seek(Math.max(rangeStart,e.tick-5));
+  if(e.drone)track(e.drone);
+  clipEnd=Math.min(rangeEnd,e.tick+3);
+  start();
+}
+$('drop').onclick=()=>spotlight('delivered');
+$('return').onclick=()=>spotlight('returned');
+$('crash').onclick=()=>spotlight('crashed');
+$('follow').onclick=()=>{
+  if(!replay)return;
+  if(follow){follow=null;text('follow','Follow a drone');return;}
+  const f=frameIndex[Math.floor(playhead)-rangeStart];
+  const active=Object.entries(f.drones).find(([,d])=>isAir(d));
+  const first=frameIndex.find((row,i)=>i>=f.index&&Object.values(row.drones).some(isAir));
+  if(clicked?.kind==='drone')track(clicked.id);
+  else if(active)track(active[0]);
+  else if(first) {
+    seek(Math.max(rangeStart,first.tick-2));
+    track(Object.entries(first.drones).find(([,d])=>isAir(d))[0]);start();
+  }
+};
 $('play').onclick=()=>{
   if (!replay) return;
   if (playing) return stop();
   if (playhead>=rangeEnd) seek(rangeStart);
-  playing=true;text('play','Ⅱ Pause');$('play').setAttribute('aria-label','Pause replay');
+  start();
 };
 $('storm').onclick=()=>{if(replay) seek(Math.min(rangeEnd,replay.window[0]));};
 $('timeline').oninput=e=>seek(Number(e.target.value));
@@ -268,7 +288,7 @@ new ResizeObserver(()=>{
 }).observe($('map'));
 function loop(now) {
   const dt=Math.min(.08,(now-lastTime)/1000);lastTime=now;
-  if(playing){playhead=Math.min(rangeEnd,playhead+dt*Number($('speed').value));if(playhead>=rangeEnd)stop();}
+  if(playing){const end=clipEnd??rangeEnd;playhead=Math.min(end,playhead+dt*(clipEnd===null?Number($('speed').value):2.8));if(playhead>=end)stop();}
   if(replay) paintAt(playhead);
   orbit?.update();renderer?.render(scene,camera);
   requestAnimationFrame(loop);
