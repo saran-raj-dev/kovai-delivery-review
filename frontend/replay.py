@@ -8,22 +8,99 @@ import random
 
 from run_mission import load_fleet, load_orders
 from src.agent.my_agent import KovaiAgent
-from src.logistics.agents import priority
+try:
+    from src.logistics.agents import priority
+except ModuleNotFoundError as exc:
+    if exc.name != "src.logistics.agents":
+        raise
+
+    def priority(text):
+        # Pre-dispatch archival branches only have the starter's labeled CSV.
+        return "medical" if text.lstrip().lower().startswith("[medical]") else "routine"
 from src.simulation.kovai_engine import KovaiSim
 from .policies.original import KovaiAgent as Original
-from .policies.batch import BatchDispatcher
-from .policies.clinic_runner import compare
 
 DATA = Path(__file__).resolve().parents[1] / "data"
-POLICIES = {"guarded": KovaiAgent, "original": Original, "batched": BatchDispatcher}
-CASES = [
+ROOT = DATA.parent
+
+
+def batch_policy():
+    if (ROOT / "src/logistics/batch_dispatch.py").is_file():
+        from src.logistics.batch_dispatch import BatchDispatcher
+    else:
+        from .policies.batch import BatchDispatcher
+    return BatchDispatcher()
+
+
+POLICIES = {"guarded": KovaiAgent, "original": Original}
+if (ROOT / "src/logistics/agents.py").is_file():
+    POLICIES["batched"] = batch_policy
+BASE_CASES = [
     {"id": "guarded", "label": "Guarded · stock", "scope": "Original fleet and conditions; plans must have a safe return."},
     {"id": "original", "label": "Genorai · starter", "scope": "Original dispatcher on the same inputs. Crashes come from the engine."},
     {"id": "batched", "label": "Batched · stock", "scope": "Guarded dispatch with eligible two-order trips, using the stock engine."},
+]
+CLINIC_CASES = [
     {"id": "two_clinics", "label": "Two clinic bases", "scope": "Modeled clinic sorties only. Inventory and aircraft are already at the bases."},
     {"id": "four_clinics", "label": "Four clinic bases", "scope": "Modeled clinic sorties only. Inventory and aircraft are already at the bases."},
     {"id": "clinic_outage", "label": "Four clinics · severe + outage", "scope": "Worst modeled single clinic closure under severe conditions. Clinic sorties only."},
 ]
+FLEET_CASES = [
+    {"id": "fleet_range", "label": "Fleet sensitivity · 0.30× drain",
+     "scope": "Hypothetical batteries. Original inputs with fleet drain reduced to 30%; not a stock result."},
+]
+
+
+def _has(name):
+    return (ROOT / name).is_file()
+
+
+def active_cases():
+    """Only advertise backends which exist on the current branch."""
+    base = [dict(c) for c in BASE_CASES if c["id"] in POLICIES]
+    if not _has("src/logistics/agents.py"):
+        base[0].update(label="Historical branch dispatcher", scope="The dispatcher as it existed on this historical branch.")
+    elif _has("tests/test_medical_matching.py"):
+        base[0].update(label="Hybrid medical matching", scope="This branch matches urgent medical jobs jointly before routine orders.")
+    elif _has("tests/test_storm_gate.py"):
+        base[0].update(label="Storm medical gate", scope="This branch holds new routine pickups during storms while preserving safe active routes.")
+    clinic = list(CLINIC_CASES) if _has("demo_clinic_bases.py") or (_has("tests/test_cli.py") and _has("src/logistics/agents.py")) else []
+    variants = list(FLEET_CASES) if _has("experiments/fleet_range.py") else []
+    from .branch_air import MODULE_CASES
+    from .branch_routes import ROUTE_CASES
+    for module, cases in MODULE_CASES.items():
+        if _has(module + ".py"):
+            variants.extend(cases)
+    for c in ROUTE_CASES:
+        if _has({"ground_courier":"demo_ground.py","charge_aware":"demo_charge_dispatch.py"}[c["id"]]):
+            variants.append(c)
+    return base + clinic + variants
+
+
+def profile():
+    cases = active_cases()
+    ids = {c["id"] for c in cases}
+    if _has("demo_clinic_bases.py"):
+        default = "four_clinics"
+    elif _has("experiments/fleet_range.py"):
+        default = "fleet_range"
+    elif _has("demo_air_only.py"):
+        default = "air-range-speed"
+    elif _has("demo_medical_priority.py"):
+        default = "priority-reserve"
+    elif _has("demo_charging_pads.py"):
+        default = "pads-charging"
+    elif _has("demo_ground.py"):
+        default = "ground_courier"
+    elif _has("demo_dispatch.py"):
+        default = "batched"
+    elif _has("demo_charge_dispatch.py"):
+        default = "charge_aware"
+    else:
+        default = next((c["id"] for c in cases if c["id"] not in {*POLICIES, *(p["id"] for p in CLINIC_CASES)}), "guarded")
+    return {"default_replay": default if default in ids else "guarded", "live": default == "guarded",
+            "label": cases[0]["label"]}
+
 HUB = (0, 0)
 STORM = (101, 151)  # Action ticks; the engine applies weather overrides after actions.
 
@@ -47,9 +124,9 @@ def pack(case, seed, orders, bases, frames, cohort, window, summary, trajectory)
             "trajectory": trajectory}
 
 
-def engine_replay(case, seed, fleet, orders):
+def engine_replay(case, seed, fleet, orders, *, policy=None):
     random.seed(seed)
-    sim, agent = KovaiSim(fleet_config=fleet), POLICIES[case]()
+    sim, agent = KovaiSim(fleet_config=fleet), POLICIES[policy or case]()
     arrivals = defaultdict(list)
     for o in orders:
         arrivals[o["tick"]].append(o)
@@ -110,6 +187,10 @@ def point_between(a, b, portion):
 
 
 def clinic_replay(case, seed, fleet, orders):
+    if _has("demo_clinic_bases.py"):
+        from demo_clinic_bases import compare
+    else:
+        from .policies.clinic_runner import compare
     report = compare(fleet, orders, seed=seed)
     variant = report["two_clinics" if case == "two_clinics" else "four_clinics"]
     result = min(variant["outages"], key=lambda r: r["medical"]) if case == "clinic_outage" else variant["default"]
@@ -165,4 +246,17 @@ def clinic_replay(case, seed, fleet, orders):
 
 def replay(case, seed):
     fleet, orders = load_fleet(DATA / "fleet.csv"), load_orders(DATA / "orders.csv")
-    return (engine_replay if case in POLICIES else clinic_replay)(case, seed, fleet, orders)
+    if case in POLICIES:
+        return engine_replay(case, seed, fleet, orders)
+    if case == "fleet_range":
+        from experiments.fleet_range import scale_fleet
+        data = engine_replay(case, seed, scale_fleet(fleet, .30, 1), orders, policy="guarded")
+        data["trajectory"] += " This is a hypothetical fleet with 0.30× discharge."
+        return data
+    if case in {c["id"] for c in CLINIC_CASES}:
+        return clinic_replay(case, seed, fleet, orders)
+    from .branch_routes import ROUTE_CASES, route_replay
+    if case in {c["id"] for c in ROUTE_CASES}:
+        return route_replay(case, seed, fleet, orders)
+    from .branch_air import replay_air
+    return replay_air(case, seed, fleet, orders)

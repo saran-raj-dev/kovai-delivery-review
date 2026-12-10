@@ -8,6 +8,7 @@ const sleepMs=400, reduced=matchMedia('(prefers-reduced-motion: reduce)');
 const policy=new URLSearchParams(location.search).get('case')||'guarded';
 const labels={guarded:'Guarded dispatch',original:'Genorai starter dispatch',batched:'Batched guarded dispatch'};
 put('policy',labels[policy]||'Custom dispatch');
+if(policy==='guarded')fetch('/api/profile').then(r=>r.json()).then(p=>{if(p.label)put('policy',p.label);}).catch(()=>{});
 
 const scene=new THREE.Scene(), camera=new THREE.PerspectiveCamera(47,1,.1,350);
 scene.background=new THREE.Color(0x193344);scene.fog=new THREE.FogExp2(0x193344,.0051);

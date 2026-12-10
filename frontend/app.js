@@ -41,7 +41,7 @@ let rangeStart=-1, rangeEnd=0, playhead=-1, renderedTick=-Infinity, playing=fals
 const text = (id,value) => {$(id).textContent = value;};
 const isAir = s => s && s[2] === 'IN_TRANSIT';
 const gap = (a,b) => Math.abs(a[0]-b[0]) + Math.abs(a[1]-b[1]);
-const describe = evt => evt.type === 'delivered' ? `Delivered #${evt.order} · ${evt.drone}` :
+const describe = evt => evt.type === 'delivered' ? `${replay?.planned?'Scheduled drop':'Delivered'} #${evt.order} · ${evt.drone}` :
   evt.type === 'crashed' ? `Crash · ${evt.drone}` : `Returned · ${evt.drone}`;
 
 function buildScene() {
@@ -49,7 +49,7 @@ function buildScene() {
   if (!renderer) return;
   visual=new DeliveryScene(scene,replay);
   registry.push(...visual.bases,...Array.from(visual.orders.values(),o=>o.pick));
-  for(const id of Object.keys(frameIndex.at(-1).drones))registry.push(visual.addDrone(id));
+  for(const id of Object.keys(frameIndex.at(-1).drones))registry.push(visual.addDrone(id,replay.vehicles?.[id]));
   cameraScale=Math.max(1,visual.extent/79);
 }
 function buildFrames() {
@@ -94,13 +94,15 @@ function install(data, custom=false) {
   clicked=null; resetCamera(); clipEnd=null;
   rangeStart=replay.frames[0].tick; rangeEnd=replay.frames.at(-1).tick;
   const slider=$('timeline'); slider.min=rangeStart; slider.max=rangeEnd;
-  text('source',custom?'IMPORTED REPLAY':'SIMULATOR TELEMETRY');
+  text('source',custom?'IMPORTED REPLAY':replay.planned?'PLANNER OUTPUT':'SIMULATOR TELEMETRY');
+  text('outcome-label',replay.planned?'Scheduled drops':'Delivered');
+  text('away-label',replay.bases.length>1?'Away from bases':'Away from hub');
   text('scope',custom?'Imported version 1 replay.':cases.find(c=>c.id===replay.case)?.scope || replay.case);
   text('notes',replay.trajectory || '');
   text('away-label',replay.bases.length>1?'Away from bases':'Away from hub');
   const s=replay.summary;
   const need=s.target;
-  text('summary',`${s.delivered}/${s.total} delivered · ${s.crashes} crashed · ${s.away} away. Storm medical: ${s.storm_delivered}/${replay.cohort.length}${need ? ` · ${s.storm_delivered>=need?'target reached':'target missed'}` : ''}.`);
+  text('summary',`${s.delivered}/${s.total} ${replay.planned?'scheduled (plan only).':`delivered · ${s.crashes} crashed · ${s.away} away. Storm medical: ${s.storm_delivered}/${replay.cohort.length}${need ? ` · ${s.storm_delivered>=need?'target reached':'target missed'}` : ''}.`}`);
   $('play').disabled=false; $('storm').disabled=false; slider.disabled=false;
   $('drop').disabled=!frameIndex.at(-1).eventLog.some(e=>e.type==='delivered');
   $('return').disabled=!frameIndex.at(-1).eventLog.some(e=>e.type==='returned');
@@ -128,16 +130,17 @@ function inspect(f) {
   const {kind,id}=clicked;
   if (kind==='drone') {
     const d=f.drones[id];
-    return text('inspect',d?`${id} · ${d[2].replaceAll('_',' ')} · ${d[1]}% battery · ${d[3]} kg · (${d[0].map(n=>n.toFixed(1)).join(', ')})${d[4]?' · '+d[4]:''}`:id);
+    return text('inspect',d?`${id} · ${d[2].replaceAll('_',' ')} · ${d[1]===null?'':d[1]+'% battery · '}${d[3]} kg · (${d[0].map(n=>n.toFixed(1)).join(', ')})${d[4]?' · '+d[4]:''}`:id);
   }
   if (kind==='order') {
     const o=orderById.get(id), completed=f.delivered.get(id);
-    return text('inspect',`#${id} · ${o.label} · ${o.mass} kg · ${completed?'Delivered at tick '+completed.tick:f.tick<o.request?'Not yet requested':'Not delivered'}`);
+    return text('inspect',`#${id} · ${o.label} · ${o.mass} kg · ${completed?(replay.planned?'Scheduled at tick ':'Delivered at tick ')+completed.tick:f.tick<o.request?'Not yet requested':'Not delivered'}`);
   }
   const b=replay.bases[id];
   text('inspect',`${b.name}${b.closed?' · CLOSED':''} · (${b.pos.join(', ')})${b.inventory===undefined?'':` · ${b.inventory} orders staged`}`);
 }
 const height=(state,home)=>{
+  if(replay?.vehicles?.[id]==='ground')return .23;
   if(!state)return .47;
   if(isAir(state))return 3.45;
   return home&&gap(state[0],home)<.001?.63:.46;
@@ -154,9 +157,9 @@ function animateScene(f,next,at) {
     const visible=crashed||airborne||selected||id===follow||a[3]>0||a[2]==='CHARGING'||gap(a[0],base)>1e-6;
     const x=THREE.MathUtils.lerp(a[0][0],b[0][0],crashed?0:blend), z=THREE.MathUtils.lerp(a[0][1],b[0][1],crashed?0:blend);
     const crashAge=crashed?at-(f.crashAt.get(id)??at):0;
-    const otherHeight=b[2]==='CRASHED'?height(a,base):height(b,base);
+    const otherHeight=b[2]==='CRASHED'?height(a,base,id):height(b,base,id);
     const y=crashed?(reducedMotion.matches?.25:.25+2.75*Math.pow(1-Math.min(1,crashAge/1.15),2)):
-      THREE.MathUtils.lerp(height(a,base),otherHeight,blend);
+      THREE.MathUtils.lerp(height(a,base,id),otherHeight,blend);
     const startYaw=f.headings[id]??next.headings[id]??0;
     const endYaw=next.headings[id]??startYaw;
     const turn=Math.atan2(Math.sin(endYaw-startYaw),Math.cos(endYaw-startYaw));
@@ -166,7 +169,7 @@ function animateScene(f,next,at) {
         const d=frameIndex[j]?.drones[id];
         if(!d||d[2]==='CRASHED')continue;
         const last=history.at(-1);
-        if(!last||Math.abs(last[0]-d[0][0])+Math.abs(last[2]-d[0][1])>.009)history.push([d[0][0],height(d,base),d[0][1]]);
+        if(!last||Math.abs(last[0]-d[0][0])+Math.abs(last[2]-d[0][1])>.009)history.push([d[0][0],height(d,base,id),d[0][1]]);
       }
       history.push([x,y,z]);
     }
@@ -297,5 +300,7 @@ requestAnimationFrame(loop);
 try {
   cases=await json('/api/cases');
   for (const c of cases) $('case').add(new Option(c.label,c.id));
+  const requested=new URLSearchParams(location.search).get('case');
+  if (cases.some(c=>c.id===requested)) $('case').value=requested;
   await load();
 } catch(err) {text('scope',`Cannot load cases: ${err.message}`);}

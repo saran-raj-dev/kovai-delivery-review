@@ -3,6 +3,7 @@ import unittest
 from src.agent.my_agent import KovaiAgent
 
 from .live import LiveMission, STORM_TICKS
+from .replay import ROOT
 
 FLEET = [{"name": "D1", "capacity": 3, "speed": 2, "discharge_rate": 2}]
 ORDER = {"id": 1, "text": "[Medical] order", "mass": 1, "dest": (14, 0), "tick": 0}
@@ -35,6 +36,7 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(next_state["storm_remaining"], STORM_TICKS - 1)
         self.assertEqual(mission.trigger_storm()["storm_remaining"], STORM_TICKS - 1)
 
+    @unittest.skipUnless((ROOT / "src/logistics/agents.py").is_file(), "needs the guarded controller")
     def test_same_order_is_picked_up_in_clear_and_held_in_storm(self):
         # 14 units × 2 discharge: 85 points with clear outbound, 113 with storm.
         clear, storm = (LiveMission(fleet=FLEET, orders=[ORDER], agent=KovaiAgent())

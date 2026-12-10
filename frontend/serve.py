@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from .replay import CASES, POLICIES, replay
+from .replay import POLICIES, active_cases, profile, replay
 from .live import Sessions
 
 ROOT = Path(__file__).resolve().parent
@@ -41,13 +41,15 @@ class Handler(SimpleHTTPRequestHandler):
             return
         url = urlsplit(self.path)
         if url.path == "/api/cases":
-            self.send_data(json.dumps(CASES).encode())
+            self.send_data(json.dumps(active_cases()).encode())
+        elif url.path == "/api/profile":
+            self.send_data(json.dumps(profile()).encode())
         elif url.path == "/api/replay":
             try:
                 query = parse_qs(url.query)
                 case = query.get("case", ["guarded"])[0]
                 seed = int(query.get("seed", ["42"])[0])
-                if case not in {c["id"] for c in CASES} or not 0 <= seed <= 2**31 - 1:
+                if case not in {c["id"] for c in active_cases()} or not 0 <= seed <= 2**31 - 1:
                     raise ValueError
             except ValueError:
                 self.send_data(b'{"error":"Unknown case or invalid seed."}', 400)
@@ -59,6 +61,12 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             self.send_data(payload)
         elif url.path in {"/", "/replay"}:
+            current = profile()
+            if url.path == "/" and not current["live"]:
+                self.send_response(302)
+                self.send_header("Location", "/replay?case=" + current["default_replay"])
+                self.end_headers()
+                return
             self.path = "/live.html" if url.path == "/" else "/index.html"
             super().do_GET()
         elif url.path in {"/index.html", "/live.html", "/live-app.js", "/live.css", "/app.js", "/scene.js", "/styles.css"} or (

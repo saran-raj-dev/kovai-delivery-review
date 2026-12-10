@@ -13,7 +13,7 @@
 <div class="toolbar"><label>Dispatch case <select id="case"></select></label><form id="seed-form"><label>Seed <input id="seed" type="number" value="42" min="0" max="2147483647" required></label><button>Run</button></form><label class="import">Import replay<input type="file" id="import" accept=".json,application/json"></label></div>
 <p id="scope" class="scope" role="status">Connecting to simulation…</p>
 <div class="stats" aria-live="off">
-  <div><label>Delivered</label><strong id="delivered">—</strong></div>
+  <div><label id="outcome-label">Delivered</label><strong id="delivered">—</strong></div>
   <div><label>Medical in storm</label><strong id="medical">—</strong><small id="target"></small></div>
   <div><label>Crashes</label><strong id="crashes">—</strong></div>
   <div><label id="away-label">Away from hub</label><strong id="away">—</strong></div>

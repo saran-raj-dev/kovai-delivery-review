@@ -139,11 +139,17 @@ function orderModel(parent,order) {
   return {group,pick:floor,rim,parcel:[parcel,lid,stripe]};
 }
 
-function droneModel(parent,id) {
+function droneModel(parent,id,kind) {
   const unit=new THREE.Group();parent.add(unit);
-  const body=new THREE.Mesh(airframe,airMat);unit.add(body);body.userData={kind:'drone',id};
+  const ground=kind==='ground';
+  const body=new THREE.Mesh(ground?UNIT_BOX:airframe,ground?materials.deck:airMat);
+  if(ground){
+    body.scale.set(.65,.41,1.23);
+    box(unit,0,.21,-.28,.56,.30,.5,materials.ice);
+    for(const x of [-.35,.35])for(const z of [-.39,.39])disc(unit,x,-.05,z,.13,.15,.14,materials.dark);
+  }unit.add(body);body.userData={kind:'drone',id};
   const cargo=box(unit,0,-.21,0,.38,.2,.37,materials.parcel);
-  const rotors=rotorSites.map(([x,z])=>{
+  const rotors=(ground?[]:rotorSites).map(([x,z])=>{
     const r=new THREE.Group();unit.add(r);move(r,x,.13,z);
     box(r,0,0,0,.49,.022,.06,bladeMat);box(r,0,0,0,.06,.022,.49,bladeMat);
     return r;
@@ -175,8 +181,8 @@ export class DeliveryScene {
     this.orders=new Map(replay.orders.map(o=>[o.id,orderModel(this.group,o)]));
     this.drones=new Map();
   }
-  addDrone(id) {
-    const d=droneModel(this.group,id);this.drones.set(id,d);return d.body;
+  addDrone(id,kind) {
+    const d=droneModel(this.group,id,kind);this.drones.set(id,d);return d.body;
   }
   dispose() {
     const disposed=new Set();

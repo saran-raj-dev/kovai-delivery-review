@@ -1,8 +1,9 @@
 import unittest
 
-from .replay import replay
+from .replay import ROOT, replay
 
 
+@unittest.skipUnless((ROOT / "tests/test_cli.py").is_file(), "baseline fixtures need the modern guarded stack")
 class ReplayTests(unittest.TestCase):
     def verify(self, case, delivered, crashes, storm):
         data = replay(case, 42)
