@@ -28,6 +28,8 @@ For your own inputs, use `--fleet path/to/fleet.csv --orders path/to/orders.csv`
 
 **New to the code?** Start at [the runner](run_mission.py), which loads orders and advances the simulation one tick at a time. Then follow [the agent](src/agent/my_agent.py) to the [order matching and dispatch rules](src/logistics/agents.py). See [architecture and evidence](docs/architecture.md) for the benchmark and [the original brief](docs/upstream-brief.md) for requirements.
 
+On this branch, run `python demo_medical_priority.py` for the [explicit 30% medical priority demo](docs/medical-priority-target.md). It shows the stock and optional air-reserve cases separately.
+
 ## Data flow
 
 ```text
