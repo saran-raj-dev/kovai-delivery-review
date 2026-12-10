@@ -9,7 +9,9 @@ npm ci --prefix frontend
 .venv/bin/python -m frontend.serve
 ```
 
-Open **http://localhost:8765**. Select a dispatch case and press **Play**, drag the timeline to any tick, or use the storm, first delivery, first return, and first crash buttons. Follow a drone to move the camera with it. Click a marker to inspect it; click an event to revisit its tick. Drag to orbit, scroll to zoom, right-drag to pan. WebGL is needed for the map, but the controls and readouts also work without it.
+Open **http://localhost:8765** for the live demo. Press **Start**, then **Simulate storm** at any time. It changes weather on that same mission before the next dispatch decision, and the same engine applies storm speed and battery rules. The storm lasts 51 simulated ticks and then clears. Restart begins a fresh run. The default live policy is Guarded; use `/?case=original` or `/?case=batched` for the other stock policies. No preselected storm start or random weather is used in this mode. The medical denominator is the unfinished medical orders already received when you click; it is not the fixed replay benchmark.
+
+For the detailed comparison, open **http://localhost:8765/replay**. Select a dispatch case and press **Play**, drag the timeline to any tick, or use the storm, first delivery, first return, and first crash buttons. Follow a drone to move the camera with it. Click a marker to inspect it; click an event to revisit its tick. Drag to orbit, scroll to zoom, right-drag to pan. WebGL is needed for the map, but the controls and readouts also work without it.
 
 ## Suggested demo
 
