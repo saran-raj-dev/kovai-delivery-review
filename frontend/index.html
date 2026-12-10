@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KovaiDelivery | Mission replay</title>
+<link rel="stylesheet" href="/styles.css">
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<header><div><div class="eyebrow">KOVAI DELIVERY / SIMULATION LAB</div><h1>Mission replay<span>.</span></h1></div><span id="source">SIMULATOR TELEMETRY</span></header>
+<main>
+<div class="toolbar"><label>Dispatch case <select id="case"></select></label><form id="seed-form"><label>Seed <input id="seed" type="number" value="42" min="0" max="2147483647" required></label><button>Run</button></form><label class="import">Import replay<input type="file" id="import" accept=".json,application/json"></label></div>
+<p id="scope" class="scope" role="status">Connecting to simulation…</p>
+<div class="stats" aria-live="off">
+  <div><label>Delivered</label><strong id="delivered">—</strong></div>
+  <div><label>Medical in storm</label><strong id="medical">—</strong><small id="target"></small></div>
+  <div><label>Crashes</label><strong id="crashes">—</strong></div>
+  <div><label id="away-label">Away from hub</label><strong id="away">—</strong></div>
+  <div><label>Weather</label><strong id="weather">—</strong></div>
+</div>
+<div class="grid">
+  <section class="visual">
+    <div id="map" aria-label="Interactive 3D replay map"></div>
+    <div class="map-top"><span id="phase">REPLAY</span><div><button id="overhead">Top view</button> <button id="reset">Reset view</button></div></div>
+    <div class="legend"><b class="cyan">◆</b> Drone <b class="purple">◆</b> Medical <b class="green">◆</b> Delivered <b class="red">◆</b> Crash <b class="gold">◆</b> Hub / clinic</div>
+    <div class="camera-help">Drag to orbit · Scroll to zoom · Right-drag to pan · Click an object to inspect</div>
+  </section>
+  <aside>
+    <div class="panel"><div class="eyebrow">AT CURRENT TICK</div><h2>Inspector</h2><div id="inspect">Click a drone, order or base.</div></div>
+    <div class="panel"><div class="eyebrow">END OF RUN</div><h2>Result</h2><div id="summary">—</div></div>
+    <div class="panel events"><div class="eyebrow">LATEST FIRST</div><h2>Event log</h2><ol id="events"></ol></div>
+  </aside>
+</div>
+<section class="controls"><button id="play" aria-label="Play replay">▶ Play</button><button id="storm">Jump to storm</button>
+  <label class="scrub">Timeline <input id="timeline" type="range" min="-1" max="0" value="-1" aria-label="Timeline tick"></label><output id="tick">Tick —</output>
+  <label>Speed <select id="speed"><option value="2">Slow</option><option value="8" selected>Normal</option><option value="24">Fast</option><option value="80">Max</option></select></label>
+</section>
+<p class="scope" id="notes"></p>
+</main>
+</body>
+</html>
