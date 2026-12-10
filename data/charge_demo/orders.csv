@@ -1,0 +1,3 @@
+order_id,priority,mass_kg,x,y,ready_tick,deadline_tick
+M101,medical,1.5,9,0,2,20
+M102,medical,1.5,10,0,2,20

@@ -1,0 +1,5 @@
+name,capacity_kg,speed_per_tick,drain_per_distance,battery_pct,charge_pct_per_tick
+QuickCharge,5,4,2,65,20
+NearCharge,5,2.5,2,77,1
+ReadySlow,5,2,2,100,10
+TooSmall,1,5,1,100,10
