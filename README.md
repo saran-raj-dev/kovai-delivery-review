@@ -28,6 +28,8 @@ For your own inputs, use `--fleet path/to/fleet.csv --orders path/to/orders.csv`
 
 **New to the code?** Start at [the runner](run_mission.py), which loads orders and advances the simulation one tick at a time. Then follow [the agent](src/agent/my_agent.py) to the [order matching and dispatch rules](src/logistics/agents.py). See [architecture and evidence](docs/architecture.md) for the benchmark and [the original brief](docs/upstream-brief.md) for requirements.
 
+On this experiment branch, run `python demo_clinic_bases.py` to compare the [two- and four-clinic deployment models](docs/charge-aware-clinic-bases.md), including charging queues and a site outage.
+
 ## Data flow
 
 ```text
